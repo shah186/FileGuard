@@ -15,6 +15,7 @@ MODULE_LICENSE("GPL");
 MODULE_AUTHOR("FileGuard");
 MODULE_DESCRIPTION("File Integrity Guardian");
 
+/* Files to watch (can be changed when loading the module) */
 static char *file1 = "/tmp/file1.txt";
 static char *file2 = "/tmp/file2.txt";
 static char *file3 = "/tmp/file3.txt";
@@ -26,6 +27,7 @@ module_param(file3, charp, 0444);
 #define COUNT 3
 #define HASH_SIZE 32
 
+/* Information saved for each watched file */
 struct fg_file {
     struct path path;
     char *original_path;
@@ -39,6 +41,7 @@ static struct delayed_work monitor_work;
 
 static char *paths[COUNT];
 
+/* Make a SHA-256 hash (fingerprint) of a file */
 static int calculate_hash(struct path *path, u8 *result)
 {
     struct file *fp;
@@ -49,16 +52,19 @@ static int calculate_hash(struct path *path, u8 *result)
     int ret = 0;
     ssize_t n;
 
+    /* Open the file for reading */
     fp = dentry_open(path, O_RDONLY, current_cred());
     if (IS_ERR(fp))
         return PTR_ERR(fp);
 
+    /* Get the SHA-256 algorithm */
     tfm = crypto_alloc_shash("sha256", 0, 0);
     if (IS_ERR(tfm)) {
         ret = PTR_ERR(tfm);
         goto close_file;
     }
 
+    /* Get memory for hashing and reading */
     desc = kmalloc(sizeof(*desc) +
                    crypto_shash_descsize(tfm), GFP_KERNEL);
 
@@ -70,11 +76,13 @@ static int calculate_hash(struct path *path, u8 *result)
     }
 
     desc->tfm = tfm;
+    /* Start the hash */
     ret = crypto_shash_init(desc);
 
     if (ret)
         goto cleanup;
 
+    /* Read the file in parts and add each part to the hash */
     while ((n = kernel_read(fp, buffer, PAGE_SIZE, &pos)) > 0) {
         ret = crypto_shash_update(desc, buffer, n);
         if (ret)
@@ -86,8 +94,10 @@ static int calculate_hash(struct path *path, u8 *result)
         goto cleanup;
     }
 
+    /* Get the final hash */
     ret = crypto_shash_final(desc, result);
 
+/* Free memory and close the file */
 cleanup:
     kfree(buffer);
     kfree(desc);
@@ -98,6 +108,7 @@ close_file:
     return ret;
 }
 
+/* Check all files for changes */
 static void check_files(struct work_struct *work)
 {
     int i;
@@ -110,6 +121,7 @@ static void check_files(struct work_struct *work)
         if (!files[i].active)
             continue;
 
+        /* Was the file deleted? */
         if (d_unhashed(files[i].path.dentry)) {
             if (!files[i].alerted) {
                 pr_alert("FILEGUARD: File Deleted: %s\n",
@@ -119,6 +131,7 @@ static void check_files(struct work_struct *work)
             continue;
         }
 
+        /* Was the file renamed or moved? */
         current_path = d_path(&files[i].path,
                               path_buffer, PAGE_SIZE);
 
@@ -129,6 +142,7 @@ static void check_files(struct work_struct *work)
             continue;
         }
 
+        /* Was the content changed? Compare new hash with old hash */
         if (calculate_hash(&files[i].path, new_hash) == 0) {
             if (memcmp(new_hash, files[i].hash,
                        HASH_SIZE) != 0) {
@@ -139,9 +153,11 @@ static void check_files(struct work_struct *work)
         }
     }
 
+    /* Check again after 2 seconds */
     schedule_delayed_work(&monitor_work, 2 * HZ);
 }
 
+/* Runs when the module is loaded */
 static int __init fig_init(void)
 {
     int i, ret;
@@ -154,6 +170,7 @@ static int __init fig_init(void)
 
     for (i = 0; i < COUNT; i++) {
 
+        /* Find the file */
         ret = kern_path(paths[i], LOOKUP_FOLLOW,
                         &files[i].path);
 
@@ -162,6 +179,7 @@ static int __init fig_init(void)
             goto error;
         }
 
+        /* Save the file name */
         files[i].original_path =
             kstrdup(paths[i], GFP_KERNEL);
 
@@ -171,6 +189,7 @@ static int __init fig_init(void)
             goto error;
         }
 
+        /* Save the first hash to compare later */
         ret = calculate_hash(&files[i].path, files[i].hash);
 
         if (ret) {
@@ -185,11 +204,13 @@ static int __init fig_init(void)
         pr_info("FILEGUARD: Baseline Created: %s\n", paths[i]);
     }
 
+    /* Start checking the files after 2 seconds */
     INIT_DELAYED_WORK(&monitor_work, check_files);
     schedule_delayed_work(&monitor_work, 2 * HZ);
 
     return 0;
 
+/* If something failed, clean up */
 error:
     while (--i >= 0) {
         path_put(&files[i].path);
@@ -200,6 +221,7 @@ error:
     return ret;
 }
 
+/* Runs when the module is removed: stop checking and free memory */
 static void __exit fig_exit(void)
 {
     int i;
