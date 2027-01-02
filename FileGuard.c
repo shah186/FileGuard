@@ -16,9 +16,9 @@ MODULE_AUTHOR("FileGuard");
 MODULE_DESCRIPTION("File Integrity Guardian");
 
 /* Files to watch (can be changed when loading the module) */
-static char *file1 = "/tmp/file1.txt";
-static char *file2 = "/tmp/file2.txt";
-static char *file3 = "/tmp/file3.txt";
+static char *file1 = "/home/sensor/file1.txt";
+static char *file2 = "/home/sensor/file2.txt";
+static char *file3 = "/home/sensor/file3.txt";
 
 module_param(file1, charp, 0444);
 module_param(file2, charp, 0444);
